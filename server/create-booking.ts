@@ -6,7 +6,7 @@ import { findScheduledSlot, slotsOverlap } from './scheduling.ts';
 
 const invalidInput = {
   code: 'INVALID_INPUT',
-  message: 'Проверьте тип встречи, время и имя гостя.',
+  message: 'Проверьте тип встречи, время, имя гостя и тему записи.',
 };
 
 const slotTaken = {
@@ -43,6 +43,10 @@ function parseBookingRequest(body: unknown): BookingRequest | undefined {
   }
 
   const trimmedTopic = typeof topic === 'string' ? topic.trim() : '';
+  if ((typeof topic === 'string' && /[\r\n]/.test(topic)) || [...trimmedTopic].length > 120) {
+    return;
+  }
+
   return {
     eventTypeId,
     startAt,

@@ -130,6 +130,45 @@ test('a booking with a topic keeps the trimmed topic in the owner list and omits
   }
 });
 
+test('invalid topics and conflicting slots with a topic do not create extra bookings', async () => {
+  const app = buildBookingApp();
+  try {
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    for (const topic of [`  ${'т'.repeat(121)}  `, 'Обсуждение\nдоговора']) {
+      const invalid = await expectOpenApiResponse(
+        await submitBooking(address, { ...booking, topic }),
+        bookingsPath,
+        'post',
+        400,
+      );
+      expect(invalid).toMatchObject({ code: 'INVALID_INPUT' });
+    }
+
+    const slotsResponse = await fetch(new URL('/api/event-types/consultation/slots', address));
+    const calendar = await expectOpenApiResponse(slotsResponse, slotsPath, 'get', 200) as AvailabilityCalendar;
+    expect(calendar.days[0].slots[0]).toEqual({
+      startAt: '2026-11-27T06:00:00.000Z',
+      endAt: '2026-11-27T07:00:00.000Z',
+    });
+
+    const confirmed = await expectOpenApiResponse(await submitBooking(address, {
+      ...booking,
+      topic: 'Обсуждение договора',
+    }), bookingsPath, 'post', 201);
+    const conflict = await expectOpenApiResponse(await submitBooking(address, {
+      ...booking,
+      eventTypeId: 'introduction',
+      startAt: '2026-11-27T06:30:00Z',
+      guestName: 'Борис',
+      topic: 'Уточнить график',
+    }), bookingsPath, 'post', 409);
+    expect(conflict).toMatchObject({ code: 'SLOT_TAKEN' });
+    expect(await listUpcomingBookings(address)).toEqual([confirmed]);
+  } finally {
+    await app.close();
+  }
+});
+
 test('two concurrent overlapping requests produce one confirmation and one conflict', async () => {
   const app = buildBookingApp();
   try {

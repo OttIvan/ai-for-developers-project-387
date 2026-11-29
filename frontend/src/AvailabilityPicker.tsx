@@ -20,6 +20,13 @@ const calendarClock = new Intl.DateTimeFormat('en-GB', {
   timeStyle: 'medium',
   hourCycle: 'h23',
 });
+const topicLimitMessage = 'Тема записи должна быть одной строкой не длиннее 120 символов.';
+
+function topicError(value: string) {
+  if (/[\r\n]/.test(value) || [...value.trim()].length > 120) {
+    return topicLimitMessage;
+  }
+}
 
 export function AvailabilityPicker({ eventType, saving, setSaving }: {
   eventType: EventType;
@@ -93,6 +100,12 @@ export function AvailabilityPicker({ eventType, saving, setSaving }: {
   async function submitBooking(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedStart || !guestName.trim() || saving) {
+      return;
+    }
+
+    const invalidTopic = topicError(topic);
+    if (invalidTopic) {
+      setSubmission({ status: 'error', message: invalidTopic });
       return;
     }
 
