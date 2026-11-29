@@ -1,0 +1,132 @@
+name: Lighthouse Audit
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+      timezone: Asia/Tbilisi
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'live checks the application; training uses a clearly labelled synthetic finding'
+        type: choice
+        options: [live, training]
+        default: live
+
+permissions: {}
+
+concurrency:
+  group: lighthouse-audit
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    env:
+      AUDIT_MODE: ${{ inputs.mode || 'live' }}
+      APP_URL: ${{ vars.APP_URL }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Build calendar for the local audit
+        if: env.AUDIT_MODE == 'live' && env.APP_URL == ''
+        run: |
+          npm ci
+          npm run build
+      - name: Collect Lighthouse report
+        run: |
+          evidence="$RUNNER_TEMP/lighthouse"
+          mkdir -p "$evidence"
+          if [[ "$AUDIT_MODE" == training ]]; then
+            node .github/scripts/lighthouse-audit.mjs collect "$evidence"
+            exit 0
+          fi
+
+          if [[ -z "$APP_URL" ]]; then
+            node server/index.ts --serve-frontend > "$evidence/server.log" 2>&1 &
+            server_pid=$!
+            trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+            export APP_URL=http://127.0.0.1:3000
+          else
+            node -e 'const url = new URL(process.env.APP_URL); if (url.protocol !== "https:" || url.username || url.password) process.exit(1)'
+          fi
+
+          if curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 --max-time 15 "$APP_URL" -o /dev/null; then
+            export CHROME_PATH="$(command -v google-chrome)"
+            timeout 5m npx --yes lighthouse@12.8.2 "$APP_URL" --quiet \
+              --only-categories=performance --output=json --output-path="$evidence/lighthouse.json" \
+              --chrome-flags="--headless --no-sandbox" || echo 'Lighthouse did not produce a usable measurement.'
+          else
+            echo 'The audit target is unavailable.'
+          fi
+          node .github/scripts/lighthouse-audit.mjs collect "$evidence"
+      - name: Save raw report and measurement
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: lighthouse-report
+          path: ${{ runner.temp }}/lighthouse/
+          if-no-files-found: error
+          retention-days: 14
+
+  analyze:
+    needs: collect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: lighthouse-report
+          path: ${{ runner.temp }}/lighthouse
+      - name: Install OpenCode
+        run: npm install --global opencode-ai@1.19.6
+      - name: Analyze the measurement
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_CONFIG_CONTENT: >-
+            {"permission":{"edit":"deny","bash":"deny","task":"deny","read":"deny","glob":"deny","grep":"deny","webfetch":"deny","websearch":"deny","external_directory":"deny","question":"deny"}}
+          AUDIT_PROMPT: |
+            Ты анализируешь Lighthouse-замер проекта «Календарь звонков». Ответь по-русски в 2–4 предложениях.
+            Используй только переданную сводку. Если status равно finding, объясни измеренную проблему
+            и предложи конкретную проверку либо действие для LCP. Результат пойдёт в отдельное GitHub issue.
+            Явно отметь учебный характер training. Если status равно clear или unavailable, объясни
+            соответственно, что порог не превышен или что измерить не удалось. Не выдумывай причины и метрики.
+            Не добавляй ссылки, заголовки, команды запуска и упоминания пользователей.
+        run: |
+          test -n "$OPENCODE_API_KEY"
+          evidence="$RUNNER_TEMP/lighthouse"
+          timeout 5m opencode run --model opencode/big-pickle --format json \
+            "$(printf '%s\n\n' "$AUDIT_PROMPT"; cat "$evidence/measurement.json")" > "$evidence/agent.jsonl"
+          jq -ser 'if any(.[]; .type == "error") then error("OpenCode analysis failed") else [.[] | select(.type == "text") | .part.text] | join("\n") | select(length > 0) end' \
+            "$evidence/agent.jsonl" > "$evidence/analysis.md"
+      - name: Publish the finding or record the outcome
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/lighthouse-audit.mjs publish "$RUNNER_TEMP/lighthouse"
+      - name: Save the agent output
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: lighthouse-analysis
+          path: |
+            ${{ runner.temp }}/lighthouse/analysis.md
+            ${{ runner.temp }}/lighthouse/outcome.md
+          retention-days: 14
