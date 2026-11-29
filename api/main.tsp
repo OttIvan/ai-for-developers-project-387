@@ -101,6 +101,9 @@ op listSlots(@path id: string): AvailabilityCalendar | EventTypeNotFound;
 @pattern("^[^\\r\\n]*$")
 scalar BookingTopic extends string;
 
+@pattern("^[^\\S\\r\\n]*(?:\\S(?:[^\\r\\n]{0,118}\\S)?)?[^\\S\\r\\n]*$")
+scalar BookingTopicInput extends string;
+
 model Booking {
   id: string;
   eventTypeId: string;
@@ -116,7 +119,7 @@ model BookingRequest {
   startAt: utcDateTime;
   @pattern("\\S")
   guestName: string;
-  topic?: BookingTopic;
+  topic?: BookingTopicInput;
 }
 
 model BookingCreated {

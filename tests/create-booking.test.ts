@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { AvailabilityCalendar, CreateBookingData, EventType } from '../frontend/src/api/generated/types.gen';
 import { buildApp } from '../server/app.ts';
-import { expectOpenApiResponse } from './openapi.ts';
+import { expectOpenApiResponse, validateOpenApiRequest } from './openapi.ts';
 
 const eventTypes: EventType[] = [
   { id: 'introduction', title: 'Знакомство', description: 'Короткий звонок.', durationMinutes: 30 },
@@ -125,6 +125,41 @@ test('a booking with a topic keeps the trimmed topic in the owner list and omits
     }), bookingsPath, 'post', 201);
     expect(withoutTopic).not.toHaveProperty('topic');
     expect(await listUpcomingBookings(address)).toEqual([withTopic, withoutTopic]);
+  } finally {
+    await app.close();
+  }
+});
+
+test('the request contract and server agree on topic length after trimming', async () => {
+  const app = buildBookingApp();
+  try {
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const topic120 = 'т'.repeat(120);
+    const padded120 = ` \t${topic120} `;
+    const acceptedRequest = { ...booking, topic: padded120 };
+    const acceptedContract = validateOpenApiRequest(bookingsPath, 'post', acceptedRequest);
+    expect(acceptedContract.valid, acceptedContract.errors).toBe(true);
+    expect(await expectOpenApiResponse(
+      await submitBooking(address, acceptedRequest),
+      bookingsPath,
+      'post',
+      201,
+    )).toMatchObject({ topic: topic120 });
+
+    const padded121 = `  ${'т'.repeat(121)}  `;
+    const rejectedRequest = { ...booking, topic: padded121 };
+    const rejectedContract = validateOpenApiRequest(bookingsPath, 'post', rejectedRequest);
+    expect(rejectedContract.valid, rejectedContract.errors).toBe(false);
+    expect(await expectOpenApiResponse(
+      await submitBooking(address, rejectedRequest),
+      bookingsPath,
+      'post',
+      400,
+    )).toMatchObject({ code: 'INVALID_INPUT' });
+
+    const emptyContract = validateOpenApiRequest(bookingsPath, 'post', { ...booking, topic: '   ' });
+    expect(emptyContract.valid, emptyContract.errors).toBe(true);
+    expect(validateOpenApiRequest(bookingsPath, 'post', { ...booking, topic: 'Тема\nзаписи' }).valid).toBe(false);
   } finally {
     await app.close();
   }
