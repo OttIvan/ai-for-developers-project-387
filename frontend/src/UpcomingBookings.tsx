@@ -57,7 +57,7 @@ export function UpcomingBookings() {
                   <time dateTime={booking.endAt}>{formatTime.format(new Date(booking.endAt))}</time>
                 </span>
                 <strong>{booking.eventTypeTitle}</strong>
-                <span>{booking.guestName}</span>
+                <span>{booking.guestName}{booking.topic ? ` · ${booking.topic}` : ''}</span>
               </li>
             ))}
           </ul>

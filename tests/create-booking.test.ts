@@ -106,6 +106,30 @@ test('a confirmed booking excludes overlapping slots across meeting types and pe
   }
 });
 
+test('a booking with a topic keeps the trimmed topic in the owner list and omits empty topics', async () => {
+  const app = buildBookingApp();
+  try {
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const withTopic = await expectOpenApiResponse(await submitBooking(address, {
+      ...booking,
+      topic: '  Обсуждение договора  ',
+    }), bookingsPath, 'post', 201);
+    expect(withTopic).toMatchObject({ guestName: 'Анна', topic: 'Обсуждение договора' });
+
+    const withoutTopic = await expectOpenApiResponse(await submitBooking(address, {
+      ...booking,
+      eventTypeId: 'introduction',
+      startAt: '2026-11-27T07:00:00Z',
+      guestName: 'Борис',
+      topic: '   ',
+    }), bookingsPath, 'post', 201);
+    expect(withoutTopic).not.toHaveProperty('topic');
+    expect(await listUpcomingBookings(address)).toEqual([withTopic, withoutTopic]);
+  } finally {
+    await app.close();
+  }
+});
+
 test('two concurrent overlapping requests produce one confirmation and one conflict', async () => {
   const app = buildBookingApp();
   try {

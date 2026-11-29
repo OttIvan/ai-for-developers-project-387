@@ -104,6 +104,7 @@ model Booking {
   startAt: utcDateTime;
   endAt: utcDateTime;
   guestName: string;
+  topic?: string;
 }
 
 model BookingRequest {
@@ -111,6 +112,7 @@ model BookingRequest {
   startAt: utcDateTime;
   @pattern("\\S")
   guestName: string;
+  topic?: string;
 }
 
 model BookingCreated {

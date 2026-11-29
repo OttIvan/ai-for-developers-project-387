@@ -30,6 +30,7 @@ export function AvailabilityPicker({ eventType, saving, setSaving }: {
   const [selectedDate, setSelectedDate] = useState<string>();
   const [selectedStart, setSelectedStart] = useState<string>();
   const [guestName, setGuestName] = useState('');
+  const [topic, setTopic] = useState('');
   const [submission, setSubmission] = useState<Submission>({ status: 'idle' });
   const [availabilityRevision, setAvailabilityRevision] = useState(0);
 
@@ -99,7 +100,7 @@ export function AvailabilityPicker({ eventType, saving, setSaving }: {
     setSaving(true);
     try {
       const result = await createBooking({
-        body: { eventTypeId: eventType.id, startAt: selectedStart, guestName },
+        body: { eventTypeId: eventType.id, startAt: selectedStart, guestName, topic },
       }).catch(() => undefined);
 
       if (result?.data) {
@@ -223,6 +224,15 @@ export function AvailabilityPicker({ eventType, saving, setSaving }: {
               value={guestName}
               disabled={saving}
               onChange={(event) => setGuestName(event.target.value)}
+            />
+          </label>
+          <label>
+            Тема записи
+            <input
+              name="topic"
+              value={topic}
+              disabled={saving}
+              onChange={(event) => setTopic(event.target.value)}
             />
           </label>
           <button className="availability-choice" type="submit" disabled={saving || !selectedStart || !guestName.trim()}>
