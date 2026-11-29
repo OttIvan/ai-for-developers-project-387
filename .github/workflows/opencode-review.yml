@@ -1,0 +1,80 @@
+name: OpenCode PR Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  review:
+    if: >-
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      ((github.event.pull_request.user.type == 'User' &&
+        github.event.pull_request.user.id == github.event.repository.owner.id) ||
+       (github.event.pull_request.user.type == 'Bot' &&
+        github.event.pull_request.user.login == 'opencode-agent[bot]')) &&
+      ((github.event.sender.type == 'User' && github.event.sender.id == github.event.repository.owner.id) ||
+       (github.event.sender.type == 'Bot' && github.event.sender.login == 'opencode-agent[bot]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    concurrency:
+      group: opencode-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+      checks: read
+      statuses: read
+      pull-requests: write
+    env:
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      REVIEW_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Check review support on the base branch
+        id: support
+        run: |
+          if [[ -r REVIEW.md && -r .github/scripts/pr-review-context.mjs ]]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'The base branch does not yet contain the review configuration.'
+          fi
+      - name: Collect review context
+        if: steps.support.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/pr-review-context.mjs
+      - name: Install OpenCode
+        if: steps.support.outputs.ready == 'true'
+        run: npm install --global opencode-ai@1.19.6
+      - name: Run read-only reviewer
+        if: steps.support.outputs.ready == 'true'
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_CONFIG_CONTENT: >-
+            {"permission":{"edit":"deny","bash":"deny","task":"deny","webfetch":"deny","websearch":"deny","external_directory":"deny","question":"deny","doom_loop":"deny"}}
+        run: |
+          timeout 6m opencode run --model opencode/big-pickle --format json "$(cat "$RUNNER_TEMP/review-prompt.md")" > "$RUNNER_TEMP/review.jsonl"
+          jq -se 'if any(.[]; .type == "error") then error("OpenCode reported an error") else [.[] | select(.type == "text") | .part.text] | join("\n") | select(length > 0) end' -r \
+            "$RUNNER_TEMP/review.jsonl" > "$RUNNER_TEMP/review.md"
+      - name: Publish review for current head
+        if: steps.support.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current_sha="$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)"
+          if [[ "$current_sha" != "$REVIEW_SHA" ]]; then
+            echo 'Head changed. The next run reviews the new commit.'
+            exit 0
+          fi
+          {
+            printf '### Авторевью OpenCode\n\nПроверен SHA `%s`. [Прогон](%s/%s/actions/runs/%s)\n\n' "$REVIEW_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            head -c 24000 "$RUNNER_TEMP/review.md"
+          } > "$RUNNER_TEMP/review-comment.md"
+          gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/review-comment.md"
