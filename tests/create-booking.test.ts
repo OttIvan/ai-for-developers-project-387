@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import type { AvailabilityCalendar, CreateBookingData, EventType } from '../frontend/src/api/generated/types.gen';
 import { buildApp } from '../server/app.ts';
-import { expectOpenApiResponse } from './openapi.ts';
+import { expectOpenApiResponse, validateOpenApiRequest } from './openapi.ts';
 
 const eventTypes: EventType[] = [
   { id: 'introduction', title: 'Знакомство', description: 'Короткий звонок.', durationMinutes: 30 },
@@ -101,6 +101,104 @@ test('a confirmed booking excludes overlapping slots across meeting types and pe
       startAt: '2026-11-27T07:00:00.000Z',
       endAt: '2026-11-27T07:30:00.000Z',
     });
+  } finally {
+    await app.close();
+  }
+});
+
+test('a booking with a topic keeps the trimmed topic in the owner list and omits empty topics', async () => {
+  const app = buildBookingApp();
+  try {
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const withTopic = await expectOpenApiResponse(await submitBooking(address, {
+      ...booking,
+      topic: '  Обсуждение договора  ',
+    }), bookingsPath, 'post', 201);
+    expect(withTopic).toMatchObject({ guestName: 'Анна', topic: 'Обсуждение договора' });
+
+    const withoutTopic = await expectOpenApiResponse(await submitBooking(address, {
+      ...booking,
+      eventTypeId: 'introduction',
+      startAt: '2026-11-27T07:00:00Z',
+      guestName: 'Борис',
+      topic: '   ',
+    }), bookingsPath, 'post', 201);
+    expect(withoutTopic).not.toHaveProperty('topic');
+    expect(await listUpcomingBookings(address)).toEqual([withTopic, withoutTopic]);
+  } finally {
+    await app.close();
+  }
+});
+
+test('the request contract and server agree on topic length after trimming', async () => {
+  const app = buildBookingApp();
+  try {
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const topic120 = 'т'.repeat(120);
+    const padded120 = ` \t${topic120} `;
+    const acceptedRequest = { ...booking, topic: padded120 };
+    const acceptedContract = validateOpenApiRequest(bookingsPath, 'post', acceptedRequest);
+    expect(acceptedContract.valid, acceptedContract.errors).toBe(true);
+    expect(await expectOpenApiResponse(
+      await submitBooking(address, acceptedRequest),
+      bookingsPath,
+      'post',
+      201,
+    )).toMatchObject({ topic: topic120 });
+
+    const padded121 = `  ${'т'.repeat(121)}  `;
+    const rejectedRequest = { ...booking, topic: padded121 };
+    const rejectedContract = validateOpenApiRequest(bookingsPath, 'post', rejectedRequest);
+    expect(rejectedContract.valid, rejectedContract.errors).toBe(false);
+    expect(await expectOpenApiResponse(
+      await submitBooking(address, rejectedRequest),
+      bookingsPath,
+      'post',
+      400,
+    )).toMatchObject({ code: 'INVALID_INPUT' });
+
+    const emptyContract = validateOpenApiRequest(bookingsPath, 'post', { ...booking, topic: '   ' });
+    expect(emptyContract.valid, emptyContract.errors).toBe(true);
+    expect(validateOpenApiRequest(bookingsPath, 'post', { ...booking, topic: 'Тема\nзаписи' }).valid).toBe(false);
+  } finally {
+    await app.close();
+  }
+});
+
+test('invalid topics and conflicting slots with a topic do not create extra bookings', async () => {
+  const app = buildBookingApp();
+  try {
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    for (const topic of [`  ${'т'.repeat(121)}  `, 'Обсуждение\nдоговора']) {
+      const invalid = await expectOpenApiResponse(
+        await submitBooking(address, { ...booking, topic }),
+        bookingsPath,
+        'post',
+        400,
+      );
+      expect(invalid).toMatchObject({ code: 'INVALID_INPUT' });
+    }
+
+    const slotsResponse = await fetch(new URL('/api/event-types/consultation/slots', address));
+    const calendar = await expectOpenApiResponse(slotsResponse, slotsPath, 'get', 200) as AvailabilityCalendar;
+    expect(calendar.days[0].slots[0]).toEqual({
+      startAt: '2026-11-27T06:00:00.000Z',
+      endAt: '2026-11-27T07:00:00.000Z',
+    });
+
+    const confirmed = await expectOpenApiResponse(await submitBooking(address, {
+      ...booking,
+      topic: 'Обсуждение договора',
+    }), bookingsPath, 'post', 201);
+    const conflict = await expectOpenApiResponse(await submitBooking(address, {
+      ...booking,
+      eventTypeId: 'introduction',
+      startAt: '2026-11-27T06:30:00Z',
+      guestName: 'Борис',
+      topic: 'Уточнить график',
+    }), bookingsPath, 'post', 409);
+    expect(conflict).toMatchObject({ code: 'SLOT_TAKEN' });
+    expect(await listUpcomingBookings(address)).toEqual([confirmed]);
   } finally {
     await app.close();
   }

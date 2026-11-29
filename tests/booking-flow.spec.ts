@@ -2,13 +2,16 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { buildApp } from '../server/app.ts';
 
-async function selectSlot(page: Page, name: string) {
+async function selectSlot(page: Page, name: string, topic?: string) {
   await page.getByRole('button', { name: 'Выбрать время: Знакомство' }).click();
   await expect(page.getByText('Часовой пояс: Asia/Tbilisi')).toBeVisible();
   const dates = page.getByRole('group', { name: 'Даты' });
   await dates.getByRole('button', { name: /27 нояб/ }).click();
   await page.getByRole('button', { name: '10:00', exact: true }).click();
   await page.getByLabel('Ваше имя').fill(name);
+  if (topic !== undefined) {
+    await page.getByLabel('Тема записи').fill(topic);
+  }
 }
 
 test('the owner sees a guest booking and a second guest can recover from a stale slot', async ({ page, context }) => {
@@ -35,16 +38,29 @@ test('the owner sees a guest booking and a second guest can recover from a stale
 
     const secondGuest = await context.newPage();
     await secondGuest.goto(new URL('/book', address).href);
-    await selectSlot(secondGuest, 'Борис');
+    await selectSlot(secondGuest, 'Борис', 'Уточнить график');
+    const secondSubmit = secondGuest.getByRole('button', { name: 'Записаться', exact: true });
+
+    const longTopic = 'т'.repeat(121);
+    await secondGuest.getByLabel('Тема записи').fill(longTopic);
+    await secondSubmit.click();
+    await expect(secondGuest.getByRole('alert')).toHaveText(
+      'Тема записи должна быть одной строкой не длиннее 120 символов.',
+    );
+    await expect(secondGuest.getByLabel('Ваше имя')).toHaveValue('Борис');
+    await expect(secondGuest.getByLabel('Тема записи')).toHaveValue(longTopic);
+    await expect(secondGuest.getByRole('button', { name: '10:00', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(secondSubmit).toBeEnabled();
+    await secondGuest.getByLabel('Тема записи').fill('Уточнить график');
 
     await guest.getByRole('button', { name: 'Записаться', exact: true }).click();
     await expect(guest.getByRole('heading', { name: 'Запись подтверждена' })).toBeVisible();
     await expect(guest.getByRole('status')).toContainText('10:00–10:30 (Asia/Tbilisi)');
 
-    const secondSubmit = secondGuest.getByRole('button', { name: 'Записаться', exact: true });
     await secondSubmit.click();
     await expect(secondGuest.getByRole('alert')).toHaveText('Это время уже занято. Выберите другой слот');
     await expect(secondGuest.getByLabel('Ваше имя')).toHaveValue('Борис');
+    await expect(secondGuest.getByLabel('Тема записи')).toHaveValue('Уточнить график');
     await expect(secondGuest.getByRole('button', { name: /27 нояб/ })).toHaveAttribute('aria-pressed', 'true');
     await expect(secondGuest.getByRole('button', { name: '10:00', exact: true })).toHaveCount(0);
     await expect(secondSubmit).toBeDisabled();
@@ -60,10 +76,11 @@ test('the owner sees a guest booking and a second guest can recover from a stale
     await expect(first.getByText(/27 ноября 2026/)).toBeVisible();
     await expect(first.getByText('10:00–10:30')).toBeVisible();
     await expect(first.getByText('Знакомство')).toBeVisible();
-    await expect(first.getByText('Анна')).toBeVisible();
+    await expect(first.getByText('Анна', { exact: true })).toBeVisible();
+    await expect(first.getByText(/Анна ·/)).toHaveCount(0);
     const second = bookings.nth(1);
     await expect(second.getByText('10:30–11:00')).toBeVisible();
-    await expect(second.getByText('Борис')).toBeVisible();
+    await expect(second.getByText('Борис · Уточнить график')).toBeVisible();
   } finally {
     await app.close();
   }

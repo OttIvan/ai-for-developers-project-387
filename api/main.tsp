@@ -97,6 +97,13 @@ model EventTypeNotFound {
 @operationId("listSlots")
 op listSlots(@path id: string): AvailabilityCalendar | EventTypeNotFound;
 
+@maxLength(120)
+@pattern("^[^\\r\\n]*$")
+scalar BookingTopic extends string;
+
+@pattern("^[^\\S\\r\\n]*(?:\\S(?:[^\\r\\n]{0,118}\\S)?)?[^\\S\\r\\n]*$")
+scalar BookingTopicInput extends string;
+
 model Booking {
   id: string;
   eventTypeId: string;
@@ -104,6 +111,7 @@ model Booking {
   startAt: utcDateTime;
   endAt: utcDateTime;
   guestName: string;
+  topic?: BookingTopic;
 }
 
 model BookingRequest {
@@ -111,6 +119,7 @@ model BookingRequest {
   startAt: utcDateTime;
   @pattern("\\S")
   guestName: string;
+  topic?: BookingTopicInput;
 }
 
 model BookingCreated {

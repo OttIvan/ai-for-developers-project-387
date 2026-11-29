@@ -6,6 +6,9 @@ import { expect } from 'vitest';
 
 interface OpenApiDocument {
   paths: Record<string, Record<string, {
+    requestBody?: {
+      content?: Record<string, { schema: AnySchema }>;
+    };
     responses: Record<string, {
       content?: Record<string, { schema: AnySchema }>;
     }>;
@@ -18,6 +21,25 @@ const openApi: OpenApiDocument = JSON.parse(
 );
 const ajv = new Ajv({ strict: false, allErrors: true });
 addFormats(ajv);
+
+export function validateOpenApiRequest(
+  path: string,
+  method: 'get' | 'post',
+  body: unknown,
+): { valid: boolean; errors: string } {
+  const requestBody = openApi.paths[path]?.[method]?.requestBody;
+  if (!requestBody) {
+    throw new Error(`OpenAPI request body for ${method.toUpperCase()} ${path} is missing`);
+  }
+
+  const schema = requestBody.content?.['application/json']?.schema;
+  if (!schema) {
+    throw new Error(`OpenAPI request body schema for ${method.toUpperCase()} ${path} is missing`);
+  }
+
+  const validate = ajv.compile({ components: openApi.components, allOf: [schema] });
+  return { valid: validate(body), errors: ajv.errorsText(validate.errors) };
+}
 
 export async function expectOpenApiResponse(
   response: Response,

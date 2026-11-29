@@ -6,7 +6,7 @@ import { findScheduledSlot, slotsOverlap } from './scheduling.ts';
 
 const invalidInput = {
   code: 'INVALID_INPUT',
-  message: 'Проверьте тип встречи, время и имя гостя.',
+  message: 'Проверьте тип встречи, время, имя гостя и тему записи.',
 };
 
 const slotTaken = {
@@ -22,11 +22,12 @@ function parseBookingRequest(body: unknown): BookingRequest | undefined {
     return;
   }
 
-  const { eventTypeId, guestName, startAt } = body as Record<string, unknown>;
+  const { eventTypeId, guestName, startAt, topic } = body as Record<string, unknown>;
   if (
     !isEventTypeId(eventTypeId)
     || typeof guestName !== 'string' || !guestName.trim()
     || typeof startAt !== 'string'
+    || (topic !== undefined && typeof topic !== 'string')
   ) {
     return;
   }
@@ -41,7 +42,17 @@ function parseBookingRequest(body: unknown): BookingRequest | undefined {
     return;
   }
 
-  return { eventTypeId, startAt, guestName: guestName.trim() };
+  const trimmedTopic = typeof topic === 'string' ? topic.trim() : '';
+  if ((typeof topic === 'string' && /[\r\n]/.test(topic)) || [...trimmedTopic].length > 120) {
+    return;
+  }
+
+  return {
+    eventTypeId,
+    startAt,
+    guestName: guestName.trim(),
+    ...(trimmedTopic ? { topic: trimmedTopic } : {}),
+  };
 }
 
 export function registerCreateBooking(
@@ -96,6 +107,7 @@ export function registerCreateBooking(
       eventTypeTitle: eventType.title,
       ...slot,
       guestName: input.guestName,
+      ...(input.topic ? { topic: input.topic } : {}),
     };
     bookings.push(booking);
     return reply.code(201).send(booking);
