@@ -142,14 +142,14 @@ jobs:
           PR_HEAD: ${{ steps.budget.outputs.sha }}
           ALLOWED: ${{ steps.budget.outputs.allowed }}
           AGENT_REASON: ${{ steps.agent.outputs.reason }}
-          CANCELLED: ${{ cancelled() }}
+          JOB_STATUS: ${{ job.status }}
         run: |
           if [[ "$AGENT_REASON" == success ]]; then
             exit 0
           fi
           if [[ "$ALLOWED" == false ]]; then
             reason=limit_exhausted
-          elif [[ "$CANCELLED" == true ]]; then
+          elif [[ "$JOB_STATUS" == cancelled ]]; then
             reason=cancelled
           else
             reason="${AGENT_REASON:-infra}"
