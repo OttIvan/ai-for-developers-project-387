@@ -53,6 +53,11 @@ jobs:
   opencode:
     needs: authorize
     if: needs.authorize.outputs.allowed == 'true'
+    outputs:
+      pr_number: ${{ steps.target.outputs.number }}
+      pr_head: ${{ steps.budget.outputs.sha }}
+      allowed: ${{ steps.budget.outputs.allowed }}
+      reason: ${{ steps.agent.outputs.reason }}
     runs-on: ubuntu-24.04
     timeout-minutes: 32
     concurrency:
@@ -67,6 +72,10 @@ jobs:
     env:
       PR_NUMBER: ${{ github.event.pull_request.number || (github.event.issue.pull_request && github.event.issue.number) || '' }}
     steps:
+      - name: Record pull request number
+        id: target
+        run: echo "number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -134,19 +143,25 @@ jobs:
           echo "reason=$reason" >> "$GITHUB_OUTPUT"
           exit "$status"
 
-      - name: Report PR outcome
-        if: always() && env.PR_NUMBER != ''
-        timeout-minutes: 2
+  report:
+    needs: opencode
+    if: >-
+      always() && needs.opencode.outputs.pr_number != '' &&
+      needs.opencode.outputs.reason != 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Publish PR outcome
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_HEAD: ${{ steps.budget.outputs.sha }}
-          ALLOWED: ${{ steps.budget.outputs.allowed }}
-          AGENT_REASON: ${{ steps.agent.outputs.reason }}
-          JOB_STATUS: ${{ job.status }}
+          PR_NUMBER: ${{ needs.opencode.outputs.pr_number }}
+          PR_HEAD: ${{ needs.opencode.outputs.pr_head }}
+          ALLOWED: ${{ needs.opencode.outputs.allowed }}
+          AGENT_REASON: ${{ needs.opencode.outputs.reason }}
+          JOB_STATUS: ${{ needs.opencode.result }}
         run: |
-          if [[ "$AGENT_REASON" == success ]]; then
-            exit 0
-          fi
           if [[ "$ALLOWED" == false ]]; then
             reason=limit_exhausted
           elif [[ "$JOB_STATUS" == cancelled ]]; then
@@ -161,4 +176,4 @@ jobs:
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
           printf 'OpenCode — нужен человек. Причина: `%s`. SHA: `%s`. [Логи](%s).\n' "$reason" "$sha" "$run_url" > "$RUNNER_TEMP/opencode-outcome.md"
           cat "$RUNNER_TEMP/opencode-outcome.md" >> "$GITHUB_STEP_SUMMARY"
-          gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" -F "body=@$RUNNER_TEMP/opencode-outcome.md" --jq .html_url
+          gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/opencode-outcome.md"
