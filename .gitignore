@@ -1,0 +1,11 @@
+/node_modules/
+/dist/
+/generated/
+/frontend/src/api/generated/
+/openapi-ts-error-*.log
+/playwright-report/
+/test-results/
+/.env
+/.env.*
+!/.env.example
+/.codex/config.local.toml
