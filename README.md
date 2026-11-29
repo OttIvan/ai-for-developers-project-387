@@ -114,6 +114,14 @@ codex mcp add render --url https://mcp.render.com/mcp --oauth-client-id codex
 3. После слияния воркфлоу в `main` откройте тестовое issue и отправьте комментарий `/oc explain this issue`. Для проверки настроек отдельным комментарием отправьте `/oc Прочитай docs/agents/ и AGENTS.md. Назови трекер, доступные скиллы to-spec, to-tickets и implement-spec, и команду общей проверки. Только ответь в обсуждении.`
 4. Ответ появится под issue. Журнал и итог прогона находятся во вкладке [Actions → OpenCode](https://github.com/OttIvan/ai-for-developers-project-387/actions/workflows/opencode.yml).
 
+### Автотриаж новых обращений
+
+[Воркфлоу OpenCode Issue Triage](.github/workflows/opencode-triage.yml) запускается при создании issue (`issues.opened`) владельцем `OttIvan`. Модель `opencode/big-pickle` сверяет обращение с текущим кодом и оставляет краткий разбор и вопросы в обсуждении. Автотриаж использует `GITHUB_TOKEN` с правами `contents: read` и `issues: write`; ответ публикуется от `github-actions[bot]`.
+
+Открывайте входящее обращение без метки или с `needs-triage`. Спецификации и тикеты, созданные через `to-spec` и `to-tickets`, получают `ready-for-agent` сразу при создании и пропускаются. Правила и список других исключённых меток описаны в [настройках трекера](docs/agents/triage-labels.md). Один прогон занимает до 10 минут и использует ту же очередь для номера issue, что и интерактивный OpenCode.
+
+Ответ появится в issue. Ход проверки и пропуски по фильтру можно посмотреть в [Actions → OpenCode Issue Triage](https://github.com/OttIvan/ai-for-developers-project-387/actions/workflows/opencode-triage.yml). Для подготовки спецификации и тикетов после согласования используйте интерактивный `/oc`.
+
 ---
 
 <details>
