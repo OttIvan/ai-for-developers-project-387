@@ -97,6 +97,23 @@ codex mcp add render --url https://mcp.render.com/mcp --oauth-client-id codex
 
 Для доступа по API-ключу используйте [шаблон Codex](.codex/config.toml.example). Скопируйте блок сервера в конфигурацию Codex и задайте `RENDER_API_KEY` в окружении, из которого запускается Codex. Ключ и данные сеанса OAuth храните вне Git. После подключения укажите нужный workspace Render. [Документация Render MCP](https://render.com/docs/mcp-server)
 
+## OpenCode в GitHub Actions
+
+[Воркфлоу OpenCode](.github/workflows/opencode.yml) обрабатывает новые комментарии к issue и pull request (`issue_comment`), а также новые комментарии к строкам diff (`pull_request_review_comment`). Начните комментарий с одной из команд, указанных в `mentions`: `/opencode` или `/oc`.
+
+- Команду может отправить владелец `OttIvan`. Воркфлоу пропускает комментарии ботов и правки комментариев. Для pull request он проверяет через GitHub API, что исходная ветка принадлежит этому репозиторию, до запуска задания с ключом модели.
+- Задание OpenCode работает до 20 минут. GitHub запускает не более одного задания OpenCode одновременно на issue или pull request. Команда в очереди не прерывает текущий прогон.
+- OpenCode GitHub App отвечает в обсуждении и выполняет операции с ветками и pull request. GitHub Actions предоставляет OIDC-токен для приложения. `GH_TOKEN` с правом `issues: write` используется командами `gh` для чтения задач и публикации спецификаций и тикетов.
+- Раннер берёт `to-spec`, `to-tickets` и `implement-spec` из `.agents/skills/`, а правила проекта и трекер из `AGENTS.md` и `docs/agents/`. Команды проекта используют Node.js из `.node-version`. Перед запуском проверок агента выполните `npm ci` в рабочей копии.
+- Для запросов выбрана модель `opencode/big-pickle`. Эту же модель OpenCode использует для коротких служебных запросов. Настройки в `opencode.json` запрещают обращения к каталогам вне рабочей копии и интерактивные вопросы.
+
+### Подключение и проверка
+
+1. Установите [OpenCode GitHub App](https://github.com/apps/opencode-agent) для репозитория `OttIvan/ai-for-developers-project-387`.
+2. Выпустите ключ в [OpenCode Console](https://opencode.ai/console). В репозитории откройте **Settings → Secrets and variables → Actions** и создайте секрет `OPENCODE_API_KEY`. Если вам доступно пространство Hexlet Students, его можно выбрать при выпуске ключа. [Инструкция Хекслета](https://help.hexlet.io/ai/opencode)
+3. После слияния воркфлоу в `main` откройте тестовое issue и отправьте комментарий `/oc explain this issue`. Для проверки настроек отдельным комментарием отправьте `/oc Прочитай docs/agents/ и AGENTS.md. Назови трекер, доступные скиллы to-spec, to-tickets и implement-spec, и команду общей проверки. Только ответь в обсуждении.`
+4. Ответ появится под issue. Журнал и итог прогона находятся во вкладке [Actions → OpenCode](https://github.com/OttIvan/ai-for-developers-project-387/actions/workflows/opencode.yml).
+
 ---
 
 <details>
