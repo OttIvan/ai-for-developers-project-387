@@ -1,0 +1,90 @@
+name: OpenCode audit diagnostics
+
+on:
+  push:
+    branches: [diagnose/opencode-audit]
+
+permissions: {}
+
+jobs:
+  probe:
+    if: github.actor_id == format('{0}', github.event.repository.owner.id)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [big-pickle, deepseek-v4.1-flash-free]
+        method: [api, cli, cli_eof]
+    env:
+      PROBE_MODEL: ${{ matrix.model }}
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install OpenCode
+        if: matrix.method != 'api'
+        run: npm install --global opencode-ai@1.19.6
+
+      - name: Probe OpenCode API
+        if: matrix.method == 'api'
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          if [[ -z "$OPENCODE_API_KEY" ]]; then echo 'OpenCode key missing'; exit 1; fi
+          response="$(mktemp)"
+          payload="$(jq -nc --arg model "$PROBE_MODEL" '{model: $model, messages: [{role: "user", content: "Reply only OK"}], max_tokens: 24, stream: false}')"
+          status=0
+          curl --silent --connect-timeout 10 --max-time 115 \
+            --header "Authorization: Bearer $OPENCODE_API_KEY" \
+            --header 'Content-Type: application/json' --data-binary "$payload" \
+            --output "$response" --write-out 'HTTP %{http_code}; connect=%{time_connect}s; first_byte=%{time_starttransfer}s; total=%{time_total}s\n' \
+            https://opencode.ai/inference/openai/v1/chat/completions || status=$?
+          echo "curl_exit=$status"
+          if [[ -s "$response" ]]; then
+            jq -c '{is_completion: (.choices | type == "array"), error_code: (if (.error.code | type) == "number" then .error.code else null end)}' "$response" 2>/dev/null || true
+          fi
+
+      - name: Probe OpenCode CLI
+        if: matrix.method != 'api'
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          PROBE_METHOD: ${{ matrix.method }}
+          OPENCODE_CONFIG_CONTENT: >-
+            {"permission":{"edit":"deny","bash":"deny","task":"deny","read":"deny","glob":"deny","grep":"deny","webfetch":"deny","websearch":"deny","external_directory":"deny","question":"deny"}}
+        run: |
+          if [[ -z "$OPENCODE_API_KEY" ]]; then echo 'OpenCode key missing'; exit 1; fi
+          work="$(mktemp -d)"
+          cd "$work"
+          export OPENCODE_CONFIG_CONTENT="$(jq -c --arg model "opencode/$PROBE_MODEL" '. + {small_model: $model}' <<< "$OPENCODE_CONFIG_CONTENT")"
+          status=0
+          if [[ "$PROBE_METHOD" == cli_eof ]]; then
+            timeout --kill-after=5s 120s opencode --print-logs --log-level INFO run --model "opencode/$PROBE_MODEL" --format json 'Reply only OK' < /dev/null > events.jsonl 2> cli.log || status=$?
+          else
+            timeout --kill-after=5s 120s opencode --print-logs --log-level INFO run --model "opencode/$PROBE_MODEL" --format json 'Reply only OK' > events.jsonl 2> cli.log || status=$?
+          fi
+          echo "cli_exit=$status; events_bytes=$(wc -c < events.jsonl); log_bytes=$(wc -c < cli.log)"
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs';
+          const events = readFileSync('events.jsonl', 'utf8').split('\n').filter(Boolean);
+          for (const line of events) {
+            try {
+              const e = JSON.parse(line);
+              if (['step_start', 'step_finish', 'text', 'error'].includes(e.type)) console.log('event=' + e.type);
+            } catch {}
+          }
+          const logs = readFileSync('cli.log', 'utf8').split('\n').filter(Boolean);
+          for (const name of ['config', 'models.dev', 'provider', 'session', 'llm', 'retry', 'permission']) {
+            const count = logs.filter((l) => l.includes('service=' + name)).length;
+            if (count) console.log(name + '_log_lines=' + count);
+          }
+          for (const [label, pattern] of [
+            ['unauthorized', /\b401\b|unauthenticated|unauthorized/i],
+            ['forbidden', /\b403\b|forbidden/i],
+            ['rate_limit', /\b429\b|rate.?limit/i],
+            ['not_found', /ProviderModelNotFound|model.{0,15}not found/i],
+            ['network', /ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN/i],
+            ['gateway', /\b50[0234]\b|gateway/i],
+          ]) if (logs.some((l) => pattern.test(l))) console.log('signal=' + label);
+          JS
