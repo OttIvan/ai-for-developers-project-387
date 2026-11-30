@@ -47,10 +47,12 @@ jobs:
             jq -c '{is_completion: (.choices | type == "array"), error_code: (if (.error.code | type) == "number" then .error.code else null end)}' "$response" 2>/dev/null || true
           fi
 
-          jq -r '(.error.type // .error.code // "") as $code | (.error.message // "" | tostring | ascii_downcase) as $message |
+          jq -r '(tostring | ascii_downcase) as $message |
             if ($message | test("policy budget exceeded|monthly budget")) then "cause=policy_budget"
             elif ($message | test("daily|per day|today|tomorrow") and test("limit|quota|free")) then "cause=daily_quota"
             elif ($message | test("insufficient|credit|balance|budget")) then "cause=balance_or_budget"
             elif ($message | test("rate.limit|too many|throttl")) then "cause=rate_limit"
+            elif ($message | test("quota|capacity|overloaded|limit exceeded|usage limit")) then "cause=limit_unspecified"
             else "cause=unspecified" end' "$response" 2>/dev/null || true
+          jq -r '. as $body | if type == "object" then "response_shape=" + (["type","error","message","code","status","detail","data"] | map(select(. as $key | $body | has($key))) | join(",")) else "response_shape=" + type end' "$response" 2>/dev/null || true
           grep -Ei '^(retry-after|x-ratelimit-(limit|remaining|reset)): [0-9 ,:;+=a-zA-Z-]{1,80}\r?$' "$headers" | tr -d '\r' || true
