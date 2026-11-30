@@ -132,7 +132,7 @@ codex mcp add render --url https://mcp.render.com/mcp --oauth-client-id codex
 
 ### Lighthouse Audit
 
-[Воркфлоу аудита](.github/workflows/lighthouse-audit.yml) запускается раз в день в 06:17 по Тбилиси. Его можно запустить вручную из `main` в [Actions → Lighthouse Audit](https://github.com/OttIvan/ai-for-developers-project-387/actions/workflows/lighthouse-audit.yml). В режиме `live` по умолчанию проверяется главная страница приложения, собранного из проверяемого коммита. Чтобы проверять развёрнутое приложение, добавьте HTTPS-адрес без учётных данных в переменную репозитория `APP_URL`.
+[Воркфлоу аудита](.github/workflows/lighthouse-audit.yml) запускается раз в день в 06:17 по Тбилиси. Владелец репозитория может запустить его вручную из `main` в [Actions → Lighthouse Audit](https://github.com/OttIvan/ai-for-developers-project-387/actions/workflows/lighthouse-audit.yml). В режиме `live` по умолчанию проверяется главная страница приложения, собранного из проверяемого коммита. Чтобы проверять развёрнутое приложение, добавьте HTTPS-адрес без учётных данных в переменную репозитория `APP_URL`.
 
 Аудит сравнивает измеренный Largest Contentful Paint (LCP) с порогом 2500 мс. OpenCode получает сводку измерения и формулирует действие. Отдельный шаг с `issues: write` публикует issue или фиксирует совпадение, проверяя точный идентификатор режима, страницы и метрики среди открытых и закрытых задач. При недоступности страницы или отсутствии метрики результат отмечается как отсутствие данных. Код и PR аудит не меняет.
 

@@ -58,12 +58,12 @@ function publish() {
   if (report.status === 'finding') {
     const fingerprint = Buffer.from(`${report.mode}:${report.page}:largest-contentful-paint`).toString('base64url');
     const marker = `<!-- lighthouse-audit:v1:${fingerprint} -->`;
-    const issues = gh([
-      'api', '--paginate', `repos/${repo}/issues?state=all&per_page=100`,
-      '--jq', '.[] | select(has("pull_request") | not) | {number, html_url, body}',
-    ]);
-    const duplicate = issues.split('\n').filter(Boolean).map((line) => JSON.parse(line))
-      .find((issue) => issue.body?.includes(marker));
+    const pages = JSON.parse(gh([
+      'api', '--paginate', '--slurp', `repos/${repo}/issues?state=all&per_page=100`,
+    ]));
+    const duplicate = pages.flat().find((issue) =>
+      !issue.pull_request && issue.body?.includes(marker),
+    );
 
     if (duplicate) {
       lines.push('', `Совпадение с [#${duplicate.number}](${duplicate.html_url}). Новый issue не создан.`);
