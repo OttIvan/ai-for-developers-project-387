@@ -118,10 +118,21 @@ jobs:
         run: |
           test -n "$OPENCODE_API_KEY"
           evidence="$RUNNER_TEMP/lighthouse"
-          timeout 5m opencode run --model opencode/big-pickle --format json \
-            "$(printf '%s\n\n' "$AUDIT_PROMPT"; cat "$evidence/measurement.json")" > "$evidence/agent.jsonl"
-          jq -ser 'if any(.[]; .type == "error") then error("OpenCode analysis failed") else [.[] | select(.type == "text") | .part.text] | join("\n") | select(length > 0) end' \
-            "$evidence/agent.jsonl" > "$evidence/analysis.md"
+          cd "$evidence"
+          prompt="$(printf '%s\n\n' "$AUDIT_PROMPT"; cat measurement.json)"
+          analyze() {
+            local model="$1"
+            echo "Analyzing with $model"
+            OPENCODE_CONFIG_CONTENT="$(jq -c --arg model "$model" '. + {small_model: $model}' <<< "$OPENCODE_CONFIG_CONTENT")" \
+              timeout --kill-after=10s 3m opencode run --model "$model" --format json "$prompt" > agent.jsonl &&
+              jq -ser 'if any(.[]; .type == "error") then error("OpenCode analysis failed") else [.[] | select(.type == "text") | .part.text] | join("\n") | select(length > 0) end' \
+                agent.jsonl > analysis.md
+          }
+
+          if ! analyze opencode/deepseek-v4.1-flash-free; then
+            echo 'The primary model returned no usable analysis. Trying the fallback once.'
+            analyze opencode/big-pickle
+          fi
       - name: Publish the finding or record the outcome
         env:
           GH_TOKEN: ${{ github.token }}
